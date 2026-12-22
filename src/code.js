@@ -295,7 +295,7 @@ function collectFrames(selection) {
 
 async function analyze() {
   if (!registry) throw new Error('Référentiel vide : cliquez d’abord sur « Actualiser le référentiel ».');
-  const frames = collectFrames(figma.currentPage.selection);
+  const frames = collectFrames(safeSelection());
   if (frames.length === 0) throw new Error('Sélectionnez une ou plusieurs sections (ou frames).');
   issues = [];
   const seen = new Set();
@@ -346,6 +346,16 @@ async function fixIssues(ids) {
 
 // ---------- Messages ----------
 
+// Le getter selection lève une erreur si un nœud sélectionné vient d'être supprimé.
+function safeSelection() {
+  try {
+    return [...figma.currentPage.selection];
+  } catch (e) {
+    return [];
+  }
+}
+const selectionCount = () => safeSelection().length;
+
 function registryMeta() {
   return registry
     ? { library: registry.library, builtAt: registry.builtAt, count: registry.tokens.length, colors: registry.tokens.filter((t) => t.type === 'COLOR').length }
@@ -356,10 +366,10 @@ figma.ui.onmessage = async (msg) => {
   try {
     if (msg.type === 'init') {
       registry = (await figma.clientStorage.getAsync(STORAGE_KEY)) || null;
-      figma.ui.postMessage({ type: 'state', registry: registryMeta(), defaultLibrary: registry ? registry.library : DEFAULT_LIBRARY, selection: figma.currentPage.selection.length });
+      figma.ui.postMessage({ type: 'state', registry: registryMeta(), defaultLibrary: registry ? registry.library : DEFAULT_LIBRARY, selection: selectionCount() });
     } else if (msg.type === 'refresh') {
       await buildRegistry(msg.library || DEFAULT_LIBRARY);
-      figma.ui.postMessage({ type: 'state', registry: registryMeta(), defaultLibrary: registry.library, selection: figma.currentPage.selection.length });
+      figma.ui.postMessage({ type: 'state', registry: registryMeta(), defaultLibrary: registry.library, selection: selectionCount() });
     } else if (msg.type === 'analyze') {
       const frames = await analyze();
       figma.ui.postMessage({ type: 'results', frames });
@@ -380,5 +390,5 @@ figma.ui.onmessage = async (msg) => {
 };
 
 figma.on('selectionchange', () => {
-  figma.ui.postMessage({ type: 'selection', selection: figma.currentPage.selection.length });
+  figma.ui.postMessage({ type: 'selection', selection: selectionCount() });
 });
