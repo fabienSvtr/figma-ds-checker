@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 12px/1.4 Inter, sans-serif; margin: 0; color: var(--figma-color-text); background: var(--figma-color-bg); }
+  header { position: sticky; top: 0; background: var(--figma-color-bg); padding: 12px; border-bottom: 1px solid var(--figma-color-border); z-index: 1; }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  input { flex: 1; padding: 4px 6px; border: 1px solid var(--figma-color-border); border-radius: 4px; background: var(--figma-color-bg-secondary); color: inherit; }
+  button { padding: 5px 10px; border-radius: 6px; border: 1px solid var(--figma-color-border); background: var(--figma-color-bg-secondary); color: inherit; cursor: pointer; }
+  button.primary { background: var(--figma-color-bg-brand); color: var(--figma-color-text-onbrand); border-color: transparent; }
+  button:disabled { opacity: .4; cursor: default; }
+  .muted { color: var(--figma-color-text-secondary); }
+  .error { color: var(--figma-color-text-danger); padding: 12px; }
+  .frame { border-bottom: 1px solid var(--figma-color-border); }
+  .frame h3 { margin: 0; padding: 10px 12px; font-size: 12px; display: flex; gap: 8px; align-items: center; background: var(--figma-color-bg-secondary); }
+  .frame h3 a { flex: 1; cursor: pointer; }
+  .issue { padding: 8px 12px; border-top: 1px solid var(--figma-color-border); display: flex; gap: 8px; align-items: flex-start; }
+  .issue .body { flex: 1; min-width: 0; }
+  .issue .name { font-weight: 600; cursor: pointer; }
+  .tag { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--figma-color-bg-warning-tertiary, #fde8b0); }
+  .ok { padding: 12px; color: var(--figma-color-text-success); }
+</style>
+</head>
+<body>
+<header>
+  <div class="muted" id="registry">Référentiel : …</div>
+  <div class="row"><input id="lib" placeholder="Nom de la bibliothèque DS"><button id="refresh">Actualiser le référentiel</button></div>
+  <div class="row"><button class="primary" id="analyze">Analyser la sélection</button><button id="fixall" disabled>Tout synchroniser</button><span class="muted" id="sel"></span></div>
+</header>
+<div id="out"></div>
+<script>
+let frames = [];
+const $ = (id) => document.getElementById(id);
+const post = (m) => parent.postMessage({ pluginMessage: m }, '*');
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+$('refresh').onclick = () => { $('refresh').disabled = true; $('registry').textContent = 'Lecture de la bibliothèque…'; post({ type: 'refresh', library: $('lib').value.trim() }); };
+$('analyze').onclick = () => { $('out').innerHTML = '<div class="muted" style="padding:12px">Analyse…</div>'; post({ type: 'analyze' }); };
+$('fixall').onclick = () => post({ type: 'fix', ids: fixable().map((i) => i.id) });
+
+const fixable = () => frames.flatMap((f) => f.issues).filter((i) => i.canFix);
+
+function render() {
+  const total = frames.reduce((n, f) => n + f.issues.length, 0);
+  $('fixall').disabled = fixable().length === 0;
+  $('fixall').textContent = `Tout synchroniser (${fixable().length})`;
+  if (total === 0) { $('out').innerHTML = '<div class="ok">Tout est relié au DS.</div>'; return; }
+  $('out').innerHTML = frames.map((f) => {
+    const fx = f.issues.filter((i) => i.canFix);
+    return `<div class="frame"><h3><a data-select="${f.frameId}">${esc(f.frameName)}</a><span class="muted">${f.issues.length}</span>
+      <button data-fix="${fx.map((i) => i.id).join(',')}" ${fx.length ? '' : 'disabled'}>Synchroniser</button></h3>` +
+      (f.issues.length ? f.issues.map((i) => `<div class="issue"><div class="body">
+        <div class="name" data-select="${i.nodeId}">${esc(i.nodeName)}${i.viaParent ? ` <span class="muted">(dans ${esc(i.viaParent)})</span>` : ''}</div>
+        <div>${esc(i.message)}</div>
+        <div class="muted">${i.tokenName ? `→ ${esc(i.tokenName)} ${i.status === 'approx' ? '<span class="tag">approximatif</span>' : ''}` : esc(i.hint)}${i.viaParent && i.canFix ? ' · modifie le composant parent' : ''}</div>
+        </div>${i.canFix ? `<button data-fix="${i.id}">Sync</button>` : ''}</div>`).join('') : '<div class="ok">OK</div>') + '</div>';
+  }).join('');
+}
+
+document.addEventListener('click', (e) => {
+  const s = e.target.closest('[data-select]'); if (s) post({ type: 'select', id: s.dataset.select });
+  const f = e.target.closest('[data-fix]'); if (f && f.dataset.fix) post({ type: 'fix', ids: f.dataset.fix.split(',') });
+});
+
+onmessage = (e) => {
+  const m = e.data.pluginMessage; if (!m) return;
+  if (m.type === 'state') {
+    $('refresh').disabled = false;
+    if (!$('lib').value) $('lib').value = m.defaultLibrary;
+    $('registry').textContent = m.registry ? `Référentiel : ${m.registry.count} variables (${m.registry.colors} couleurs) · ${new Date(m.registry.builtAt).toLocaleString('fr-FR')}` : 'Référentiel vide : cliquez sur « Actualiser ».';
+    $('sel').textContent = `${m.selection} sélectionné(s)`;
+  } else if (m.type === 'selection') {
+    $('sel').textContent = `${m.selection} sélectionné(s)`;
+  } else if (m.type === 'results') { frames = m.frames; render(); }
+  else if (m.type === 'fixed') {
+    const done = new Set(m.done);
+    frames.forEach((f) => { f.issues = f.issues.filter((i) => !done.has(i.id)); });
+    render();
+    if (m.failed.length) $('out').insertAdjacentHTML('afterbegin', `<div class="error">${m.failed.length} échec(s) : ${esc(m.failed[0].error)}</div>`);
+  } else if (m.type === 'error') {
+    $('refresh').disabled = false;
+    $('out').innerHTML = `<div class="error">${esc(m.message)}</div>`;
+  }
+};
+post({ type: 'init' });
+</script>
+</body>
+</html>
